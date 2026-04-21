@@ -1,4 +1,4 @@
-Script para convertir audio usando ffmpeg(debe estar previamente instalado)
+Script para convertir video y audio usando ffmpeg(debe estar previamente instalado)
 
 uso:
 
