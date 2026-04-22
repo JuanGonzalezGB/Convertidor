@@ -4,14 +4,57 @@ import os
 import re
 
 # -------------------------
-# DETECCIÓN GPU (NVIDIA)
+# DETECTAR ENCODERS DISPONIBLES
 # -------------------------
-def has_nvidia_gpu():
-    try:
-        subprocess.run(["nvidia-smi"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True
-    except:
-        return False
+def get_available_encoders():
+    result = subprocess.run(
+        ["ffmpeg", "-encoders"],
+        capture_output=True,
+        text=True
+    )
+    return result.stdout.lower()
+
+
+def detect_best_video_encoder():
+    encoders = get_available_encoders()
+
+    if "h264_nvenc" in encoders:
+        return "h264_nvenc", "NVIDIA"
+    elif "h264_qsv" in encoders:
+        return "h264_qsv", "INTEL"
+    elif "h264_amf" in encoders:
+        return "h264_amf", "AMD"
+    else:
+        return "libx264", "CPU"
+
+
+# -------------------------
+# CODECS POR FORMATO
+# -------------------------
+def choose_codecs(output_file, video_encoder):
+    ext = os.path.splitext(output_file)[1].lower()
+
+    if ext in [".mp4", ".mov"]:
+        return video_encoder, "aac"
+
+    elif ext in [".mkv"]:
+        return video_encoder, "aac"
+
+    elif ext in [".webm"]:
+        return "libvpx-vp9", "libopus"
+
+    elif ext in [".mpg", ".mpeg"]:
+        return "mpeg2video", "mp2"
+
+    elif ext in [".avi"]:
+        return "mpeg4", "mp3"
+
+    elif ext in [".mp3"]:
+        return None, "libmp3lame"
+
+    else:
+        # default razonable
+        return video_encoder, "aac"
 
 
 # -------------------------
@@ -32,19 +75,20 @@ def get_duration(input_file):
 
 
 # -------------------------
-# PROGRESO
+# PROGRESO REAL
 # -------------------------
-def parse_time_to_seconds(time_str):
-    h, m, s = time_str.split(":")
+def parse_time_to_seconds(t):
+    h, m, s = t.split(":")
     return float(h)*3600 + float(m)*60 + float(s)
+
 
 def show_progress(process, duration):
     for line in process.stderr:
         match = re.search(r"time=(\d+:\d+:\d+\.\d+)", line)
         if match and duration:
-            t = parse_time_to_seconds(match.group(1))
-            pct = (t / duration) * 100
-            print(f"\r{pct:.1f}% ", end="")
+            current = parse_time_to_seconds(match.group(1))
+            pct = (current / duration) * 100
+            print(f"\rProgreso: {pct:.1f}%", end="")
 
 
 # -------------------------
@@ -55,42 +99,21 @@ def convert(input_file, output_file):
         print("Archivo no existe")
         return
 
+    encoder, hw = detect_best_video_encoder()
+    v_codec, a_codec = choose_codecs(output_file, encoder)
     duration = get_duration(input_file)
-    gpu = has_nvidia_gpu()
 
-    # ⚡ INTENTO 1: COPY (rápido)
-    print("Intentando copia directa (sin recodificar)...")
-    copy_cmd = [
-        "ffmpeg", "-y",
-        "-i", input_file,
-        "-c:v", "copy",
-        "-c:a", "copy",
-        output_file
-    ]
+    print(f"Encoder seleccionado: {encoder} ({hw})")
 
-    result = subprocess.run(copy_cmd, stderr=subprocess.DEVNULL)
+    command = ["ffmpeg", "-y", "-i", input_file]
 
-    if result.returncode == 0:
-        print("✔ Conversión instantánea (copy)")
-        return
+    if v_codec:
+        command += ["-c:v", v_codec]
 
-    print("No se pudo hacer copy, recodificando...")
+    if a_codec:
+        command += ["-c:a", a_codec]
 
-    # ⚡ DECISIÓN GPU / CPU
-    if gpu:
-        print("Usando GPU NVIDIA (nvenc)")
-        video_codec = "h264_nvenc"
-    else:
-        print("Usando CPU (libx264)")
-        video_codec = "libx264"
-
-    command = [
-        "ffmpeg", "-y",
-        "-i", input_file,
-        "-c:v", video_codec,
-        "-c:a", "aac",
-        output_file
-    ]
+    command.append(output_file)
 
     process = subprocess.Popen(
         command,
@@ -103,7 +126,7 @@ def convert(input_file, output_file):
     process.wait()
 
     if process.returncode == 0:
-        print("\n✔ Convertido")
+        print("\n✔ Conversión completa")
     else:
         print("\n✖ Error")
 
